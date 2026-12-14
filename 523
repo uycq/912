@@ -9926,6 +9926,8 @@ task.spawn(function()
         [12013878584] = true,
         [12115389962] = true,
         [11704902943] = true,
+        [11612551638] = true,
+        [12108736417] = true,
     }
 
     local PREFIX = "!"
