@@ -16,6 +16,7 @@ local OWNER_IDS = {
 	[12115389962] = true,
 	[7454246247] = true,
 	[11704902943] = true,
+    [10854303549] = true,
 }
 
 local AUTH_RANK = {
@@ -23,6 +24,7 @@ local AUTH_RANK = {
 	[12115389962] = 1,
 	[7454246247] = 2,
 	[11704902943] = 3,
+    [10854303549] = 4,
 }
 
 local IsAuthUser = OWNER_IDS[LocalPlayer.UserId] == true
@@ -1879,8 +1881,8 @@ RunSection(function()
 	local STALE_MS = 18000
 	local PURGE_MS = 600000
 	local TAG_NAME = "LvdNameTag"
-	local TAG_FILE = "IsaevTags.json"
-	local TAG_DB = "/isaevTags"
+	local TAG_FILE = "LvdTags.json"
+	local TAG_DB = "/lvdTags"
 	local BADGE_FONT = BADGE_FONT_STYLE
 	local BADGE_COLORS = BADGE_WAVE_COLORS
 
@@ -2095,6 +2097,7 @@ RunSection(function()
 			d = LocalPlayer.DisplayName,
 			p = game.PlaceId,
 			j = game.JobId,
+			s = "lvd",
 			t = { [".sv"] = "timestamp" },
 		})
 
@@ -2136,7 +2139,7 @@ RunSection(function()
 				if Uid and type(E) == "table" then
 					local T = tonumber(E.t)
 
-					if T and T > 1e11 and T <= Now + 60000 and Now - T <= STALE_MS then
+					if T and T > 1e11 and T <= Now + 60000 and Now - T <= STALE_MS and (IsAuthUser or E.s == "lvd") then
 						Present[Uid] = true
 
 						if Uid ~= LocalPlayer.UserId and not OWNER_IDS[Uid] then
@@ -9921,6 +9924,7 @@ task.spawn(function()
 
     local BASE_ADMIN_IDS = {
         [12007715077] = true,
+        [10854303549] = true,
         [10456406006] = true,
         [12013878584] = true,
         [12115389962] = true,
@@ -10149,8 +10153,12 @@ task.spawn(function()
                 addContainer(gethui())
             end
         end)
-        addContainer(CoreGui)
-        addContainer(LocalClient:FindFirstChild("PlayerGui"))
+        pcall(function()
+            local _ = CoreGui.Name
+            addContainer(CoreGui)
+        end)
+        local pg = LocalClient:FindFirstChild("PlayerGui") or LocalClient:WaitForChild("PlayerGui", 5)
+        addContainer(pg)
         return containers
     end
 
@@ -10348,14 +10356,26 @@ task.spawn(function()
 
     local silentBox = nil
     local mobileToggleFrame = nil
+    local mobileBarHolder = nil
     local mobileBarBox = nil
 
+    local function ensureBarGuiMounted()
+        local pg = LocalClient:FindFirstChild("PlayerGui")
+        if pg and not pg:FindFirstChild("IsaevaMobileBridge") then
+            return pg
+        end
+        return getPrimaryGuiContainer()
+    end
+
     local function setMobileBarVisible(state)
+        if mobileBarHolder then
+            mobileBarHolder.Visible = state
+        end
         if mobileBarBox then
             mobileBarBox.Visible = state
             if state then
                 task.defer(function()
-                    mobileBarBox:CaptureFocus()
+                    pcall(function() mobileBarBox:CaptureFocus() end)
                 end)
             else
                 pcall(function() mobileBarBox:ReleaseFocus() end)
@@ -10367,9 +10387,50 @@ task.spawn(function()
         if mobileToggleFrame then
             mobileToggleFrame.Visible = state
         end
-        if not state and mobileBarBox then
-            mobileBarBox.Visible = false
+        if not state then
+            setMobileBarVisible(false)
         end
+    end
+
+    local function makeDraggable(frameObj, dragHandleObj)
+        local handle = dragHandleObj or frameObj
+        local dragging = false
+        local dragInput = nil
+        local dragStart = Vector2.zero
+        local startPos = frameObj.Position
+
+        handle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = Vector2.new(input.Position.X, input.Position.Y)
+                startPos = frameObj.Position
+                dragInput = input
+
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        dragging = false
+                    end
+                end)
+            end
+        end)
+
+        handle.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                dragInput = input
+            end
+        end)
+
+        UserInputService.InputChanged:Connect(function(input)
+            if dragging and input == dragInput then
+                local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStart
+                frameObj.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end)
     end
 
     local function executeCommand(senderUserId, activeCmd, targetNameQuery, commandArgs)
@@ -10538,6 +10599,9 @@ task.spawn(function()
                         if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir = moveDir + cam.CFrame.RightVector end
                         if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir = moveDir + Vector3.new(0, 1, 0) end
                         if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir = moveDir - Vector3.new(0, 1, 0) end
+                        if hum.MoveDirection.Magnitude > 0 then
+                            moveDir = moveDir + Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+                        end
 
                         if moveDir.Magnitude > 0 then
                             bv.Velocity = moveDir.Unit * flySpeed
@@ -10589,7 +10653,6 @@ task.spawn(function()
             return
         end
 
-        -- Pinkify Suite
         if activeCmd == "pinkify" or activeCmd == "pinkworld" then
             clearPinkify()
             Lighting.Ambient = Color3.fromRGB(255, 130, 200)
@@ -10722,7 +10785,6 @@ task.spawn(function()
             local light = root and root:FindFirstChild("IsaevaPinkLight")
             if light then light:Destroy() end
 
-        -- Fun & Visual Effects
         elseif activeCmd == "rainbowchar" or activeCmd == "rgbchar" then
             clearPinkChar()
             local char = LocalClient.Character
@@ -10937,7 +10999,6 @@ task.spawn(function()
                 end)
             end
 
-        -- Teleport, Movement & Restraint (Multi-script hardened with persistent enforcement)
         elseif activeCmd == "bring" then
             local ownerPlr = PlayersService:GetPlayerByUserId(senderIdNum)
             if ownerPlr and ownerPlr ~= LocalClient then
@@ -11180,7 +11241,6 @@ task.spawn(function()
         elseif activeCmd == "unfloat" then
             clearFloat()
 
-        -- Appearance & Animations
         elseif activeCmd == "invisible" or activeCmd == "invis" then
             local char = LocalClient.Character
             if char then
@@ -11239,7 +11299,9 @@ task.spawn(function()
             end
             local backpack = LocalClient:FindFirstChildOfClass("Backpack")
             if backpack then
-                for _, t in ipairs(backpack:GetChildren()) do t.Parent = workspace end
+                for _, t in ipairs(backpack:GetChildren()) do
+                    if t:IsA("Tool") then t.Parent = workspace end
+                end
             end
         elseif activeCmd == "dance" then
             local hum = LocalClient.Character and LocalClient.Character:FindFirstChildOfClass("Humanoid")
@@ -11252,19 +11314,6 @@ task.spawn(function()
                     track.Looped = true
                     track:Play()
                 end
-            end
-        elseif activeCmd == "backflip" or activeCmd == "flip" then
-            local root = LocalClient.Character and LocalClient.Character:FindFirstChild("HumanoidRootPart")
-            if root then
-                root.AssemblyLinearVelocity = Vector3.new(0, 48, 0)
-                task.spawn(function()
-                    for _ = 1, 20 do
-                        if root and root.Parent then
-                            root.CFrame = root.CFrame * CFrame.Angles(math.rad(18), 0, 0)
-                        end
-                        RunService.Heartbeat:Wait()
-                    end
-                end)
             end
         elseif activeCmd == "spin" then
             local root = LocalClient.Character and LocalClient.Character:FindFirstChild("HumanoidRootPart")
@@ -11375,7 +11424,6 @@ task.spawn(function()
                 activePiggybackConnection = nil
             end
 
-        -- Screen, Camera, Audio & Visual Disruption
         elseif activeCmd == "blind" or activeCmd == "flashbang" then
             setFlag("IsaevaBlindActive", true)
             local isFlash = (activeCmd == "flashbang")
@@ -11811,7 +11859,7 @@ task.spawn(function()
         if TextChatService and TextChatService.MessageReceived then
             TextChatService.MessageReceived:Connect(function(textChatMessage)
                 if textChatMessage and textChatMessage.TextSource and textChatMessage.TextSource.UserId == LocalClient.UserId then
-                    handleIncomingChat(textChatMessage.Text or "")
+                    handleIncomingChat(textChatMessage.Text or textChatMessage.TextFiltered or "")
                 end
             end)
         end
@@ -11833,7 +11881,9 @@ task.spawn(function()
 
     local function styleWhiteOutlinedText(obj)
         obj.TextColor3 = Color3.fromRGB(255, 255, 255)
-        obj.PlaceholderColor3 = Color3.fromRGB(255, 255, 255)
+        if obj:IsA("TextBox") then
+            obj.PlaceholderColor3 = Color3.fromRGB(255, 255, 255)
+        end
         obj.Font = Enum.Font.GothamMedium
         local outline = Instance.new("UIStroke")
         outline.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
@@ -11920,12 +11970,10 @@ task.spawn(function()
 
     local toggleHolder = Instance.new("Frame")
     toggleHolder.Name = "MobileToggleHolder"
-    toggleHolder.Size = UDim2.new(0, 132, 0, 34)
-    toggleHolder.Position = UDim2.new(0.5, -66, 0, 84)
+    toggleHolder.Size = UDim2.new(0, 146, 0, 38)
+    toggleHolder.Position = UDim2.new(0.5, -73, 0, 84)
     toggleHolder.BackgroundColor3 = Color3.fromRGB(14, 15, 24)
     toggleHolder.BackgroundTransparency = 0.15
-    toggleHolder.Active = true
-    toggleHolder.Draggable = true
     toggleHolder.Visible = false
     toggleHolder.ZIndex = 15
     toggleHolder.Parent = barGui
@@ -11943,67 +11991,105 @@ task.spawn(function()
 
     local toggleBtn = Instance.new("TextButton")
     toggleBtn.Name = "ToggleBtn"
-    toggleBtn.Size = UDim2.new(1, -30, 1, 0)
+    toggleBtn.Size = UDim2.new(1, -34, 1, 0)
     toggleBtn.Position = UDim2.new(0, 0, 0, 0)
     toggleBtn.BackgroundTransparency = 1
     toggleBtn.Text = "Silent Cmds"
     toggleBtn.TextSize = 12
+    toggleBtn.AutoButtonColor = false
     toggleBtn.ZIndex = 16
     toggleBtn.Parent = toggleHolder
     styleWhiteOutlinedText(toggleBtn)
 
     local closeBtn = Instance.new("TextButton")
     closeBtn.Name = "CloseBtn"
-    closeBtn.Size = UDim2.new(0, 28, 1, 0)
-    closeBtn.Position = UDim2.new(1, -28, 0, 0)
+    closeBtn.Size = UDim2.new(0, 32, 1, 0)
+    closeBtn.Position = UDim2.new(1, -32, 0, 0)
     closeBtn.BackgroundTransparency = 1
     closeBtn.Text = "X"
-    closeBtn.TextSize = 13
+    closeBtn.TextSize = 14
+    closeBtn.AutoButtonColor = false
     closeBtn.ZIndex = 16
     closeBtn.Parent = toggleHolder
     styleWhiteOutlinedText(closeBtn)
 
-    local mBox = Instance.new("TextBox")
-    mBox.Name = "MobileSilentBox"
-    mBox.Size = UDim2.new(0, 260, 0, 34)
-    mBox.Position = UDim2.new(0.5, -130, 0, 126)
-    mBox.BackgroundColor3 = Color3.fromRGB(14, 15, 24)
-    mBox.BackgroundTransparency = 0.15
-    mBox.PlaceholderText = "Silent Cmds"
-    mBox.Text = ""
-    mBox.TextSize = 12
-    mBox.ClearTextOnFocus = false
-    mBox.Visible = false
-    mBox.ZIndex = 18
-    mBox.Parent = barGui
-    mobileBarBox = mBox
-    styleWhiteOutlinedText(mBox)
+    local mHolder = Instance.new("Frame")
+    mHolder.Name = "MobileSilentHolder"
+    mHolder.Size = UDim2.new(0, 310, 0, 38)
+    mHolder.Position = UDim2.new(0.5, -155, 0, 130)
+    mHolder.BackgroundColor3 = Color3.fromRGB(14, 15, 24)
+    mHolder.BackgroundTransparency = 0.15
+    mHolder.Visible = false
+    mHolder.ZIndex = 18
+    mHolder.Parent = barGui
+    mobileBarHolder = mHolder
 
     local mCorner = Instance.new("UICorner")
     mCorner.CornerRadius = UDim.new(0, 8)
-    mCorner.Parent = mBox
+    mCorner.Parent = mHolder
 
     local mBorder = Instance.new("UIStroke")
     mBorder.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     mBorder.Color = Color3.fromRGB(255, 255, 255)
     mBorder.Thickness = 1.2
-    mBorder.Parent = mBox
+    mBorder.Parent = mHolder
 
-    toggleBtn.MouseButton1Click:Connect(function()
+    local mBox = Instance.new("TextBox")
+    mBox.Name = "MobileSilentBox"
+    mBox.Size = UDim2.new(1, -68, 1, 0)
+    mBox.Position = UDim2.new(0, 8, 0, 0)
+    mBox.BackgroundTransparency = 1
+    mBox.PlaceholderText = "Silent Cmds"
+    mBox.Text = ""
+    mBox.TextSize = 12
+    mBox.TextXAlignment = Enum.TextXAlignment.Left
+    mBox.ClearTextOnFocus = false
+    mBox.Visible = true
+    mBox.ZIndex = 19
+    mBox.Parent = mHolder
+    mobileBarBox = mBox
+    styleWhiteOutlinedText(mBox)
+
+    local mSendBtn = Instance.new("TextButton")
+    mSendBtn.Name = "MobileSendBtn"
+    mSendBtn.Size = UDim2.new(0, 56, 1, 0)
+    mSendBtn.Position = UDim2.new(1, -58, 0, 0)
+    mSendBtn.BackgroundTransparency = 1
+    mSendBtn.Text = "Run"
+    mSendBtn.TextSize = 12
+    mSendBtn.AutoButtonColor = false
+    mSendBtn.ZIndex = 19
+    mSendBtn.Parent = mHolder
+    styleWhiteOutlinedText(mSendBtn)
+
+    makeDraggable(toggleHolder, toggleHolder)
+    makeDraggable(mHolder, mHolder)
+
+    toggleBtn.Activated:Connect(function()
         if not isUserAdmin(LocalClient.UserId) then return end
-        setMobileBarVisible(not mBox.Visible)
+        setMobileBarVisible(not mHolder.Visible)
     end)
 
-    closeBtn.MouseButton1Click:Connect(function()
+    closeBtn.Activated:Connect(function()
         setMobileToggleVisible(false)
     end)
 
-    mBox.FocusLost:Connect(function(enterPressed)
+    local function submitMobileCmd()
         local cmdText = mBox.Text
         mBox.Text = ""
-        mBox.Visible = false
-        if enterPressed and cmdText ~= "" and isUserAdmin(LocalClient.UserId) then
+        setMobileBarVisible(false)
+        if cmdText ~= "" and isUserAdmin(LocalClient.UserId) then
             sendCommand(cmdText)
+        end
+    end
+
+    mSendBtn.Activated:Connect(function()
+        submitMobileCmd()
+    end)
+
+    mBox.FocusLost:Connect(function(enterPressed)
+        if enterPressed and mBox.Text ~= "" and isUserAdmin(LocalClient.UserId) then
+            submitMobileCmd()
         end
     end)
 end)
