@@ -16,7 +16,6 @@ local OWNER_IDS = {
 	[12115389962] = true,
 	[7454246247] = true,
 	[11704902943] = true,
-    [10854303549] = true,
 }
 
 local AUTH_RANK = {
@@ -24,7 +23,6 @@ local AUTH_RANK = {
 	[12115389962] = 1,
 	[7454246247] = 2,
 	[11704902943] = 3,
-    [10854303549] = 4,
 }
 
 local IsAuthUser = OWNER_IDS[LocalPlayer.UserId] == true
@@ -1881,8 +1879,8 @@ RunSection(function()
 	local STALE_MS = 18000
 	local PURGE_MS = 600000
 	local TAG_NAME = "LvdNameTag"
-	local TAG_FILE = "LvdTags.json"
-	local TAG_DB = "/lvdTags"
+	local TAG_FILE = "IsaevTags.json"
+	local TAG_DB = "/isaevTags"
 	local BADGE_FONT = BADGE_FONT_STYLE
 	local BADGE_COLORS = BADGE_WAVE_COLORS
 
@@ -2097,7 +2095,6 @@ RunSection(function()
 			d = LocalPlayer.DisplayName,
 			p = game.PlaceId,
 			j = game.JobId,
-			s = "lvd",
 			t = { [".sv"] = "timestamp" },
 		})
 
@@ -2139,7 +2136,7 @@ RunSection(function()
 				if Uid and type(E) == "table" then
 					local T = tonumber(E.t)
 
-					if T and T > 1e11 and T <= Now + 60000 and Now - T <= STALE_MS and (IsAuthUser or E.s == "lvd") then
+					if T and T > 1e11 and T <= Now + 60000 and Now - T <= STALE_MS then
 						Present[Uid] = true
 
 						if Uid ~= LocalPlayer.UserId and not OWNER_IDS[Uid] then
