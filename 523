@@ -9926,8 +9926,6 @@ task.spawn(function()
         [12013878584] = true,
         [12115389962] = true,
         [11704902943] = true,
-        [11612551638] = true,
-        [12108736417] = true,
     }
 
     local PREFIX = "!"
@@ -10015,13 +10013,6 @@ task.spawn(function()
     local BLACKLIST_FILE = "IsaevaBlacklist.json"
     local Blacklist = {}
 
-    pcall(function()
-        if type(isfile) == "function" and type(readfile) == "function" and isfile(BLACKLIST_FILE) then
-            local decoded = HttpService:JSONDecode(readfile(BLACKLIST_FILE))
-            if type(decoded) == "table" then Blacklist = decoded end
-        end
-    end)
-
     local function SaveBlacklist()
         pcall(function()
             if type(writefile) == "function" then
@@ -10029,6 +10020,24 @@ task.spawn(function()
             end
         end)
     end
+
+    local function ClearAllBlacklist()
+        Blacklist = {}
+        SaveBlacklist()
+        pcall(function()
+            FirebaseCall("DELETE", "/blacklist", nil)
+        end)
+    end
+
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(BLACKLIST_FILE) then
+            local decoded = HttpService:JSONDecode(readfile(BLACKLIST_FILE))
+            if type(decoded) == "table" then Blacklist = decoded end
+        end
+    end)
+
+    -- Clear all previously blacklisted players on load as requested
+    ClearAllBlacklist()
 
     local function CheckBlacklist(player)
         if not player or isUserAdmin(player.UserId) then return end
@@ -10100,7 +10109,10 @@ task.spawn(function()
 
     local function resolveUserId(query)
         if not query or query == "" then return nil, nil end
-        local numericId = tonumber(query)
+        local cleanQuery = string.match(tostring(query), "^%s*(.-)%s*$") or ""
+        if cleanQuery == "" then return nil, nil end
+
+        local numericId = tonumber(cleanQuery)
         if numericId then
             local inServer = PlayersService:GetPlayerByUserId(numericId)
             if inServer then return numericId, inServer.Name end
@@ -10108,12 +10120,77 @@ task.spawn(function()
             return numericId, (ok and name or tostring(numericId))
         end
 
-        local inServer = findFirstPlayer(query)
+        local inServer = findFirstPlayer(cleanQuery)
         if inServer then return inServer.UserId, inServer.Name end
 
-        local ok, fetchedId = pcall(function() return PlayersService:GetUserIdFromNameAsync(query) end)
-        if ok and fetchedId then return fetchedId, query end
+        local ok, fetchedId = pcall(function() return PlayersService:GetUserIdFromNameAsync(cleanQuery) end)
+        if ok and fetchedId then return tonumber(fetchedId), cleanQuery end
         return nil, nil
+    end
+
+    local function removeFromBlacklistByQuery(rawQuery)
+        local q = string.match(tostring(rawQuery or ""), "^%s*(.-)%s*$") or ""
+        local lowerQ = string.lower(q)
+
+        if lowerQ == "all" or lowerQ == "everyone" or lowerQ == "*" then
+            ClearAllBlacklist()
+            return
+        end
+
+        -- Reload latest local file in case another instance updated it
+        pcall(function()
+            if type(isfile) == "function" and type(readfile) == "function" and isfile(BLACKLIST_FILE) then
+                local decoded = HttpService:JSONDecode(readfile(BLACKLIST_FILE))
+                if type(decoded) == "table" then Blacklist = decoded end
+            end
+        end)
+
+        local removedAny = false
+
+        local resolvedId = resolveUserId(q)
+        if resolvedId then
+            local idKey = tostring(resolvedId)
+            if Blacklist[idKey] ~= nil then
+                Blacklist[idKey] = nil
+                removedAny = true
+            end
+            pcall(function() FirebaseCall("DELETE", "/blacklist/" .. idKey, nil) end)
+        end
+
+        local numOnly = string.match(q, "^@?(%d+)$")
+        if numOnly and Blacklist[numOnly] ~= nil then
+            Blacklist[numOnly] = nil
+            removedAny = true
+            pcall(function() FirebaseCall("DELETE", "/blacklist/" .. numOnly, nil) end)
+        end
+
+        for idStr, info in pairs(Blacklist) do
+            local keyMatch = (string.lower(tostring(idStr)) == lowerQ)
+            local nameMatch = false
+            local displayMatch = false
+            if type(info) == "table" then
+                if info.name and string.find(string.lower(tostring(info.name)), lowerQ, 1, true) then
+                    nameMatch = true
+                end
+                if info.displayName and string.find(string.lower(tostring(info.displayName)), lowerQ, 1, true) then
+                    displayMatch = true
+                end
+            elseif type(info) == "string" then
+                if string.find(string.lower(info), lowerQ, 1, true) then
+                    nameMatch = true
+                end
+            end
+
+            if keyMatch or nameMatch or displayMatch then
+                Blacklist[idStr] = nil
+                removedAny = true
+                pcall(function() FirebaseCall("DELETE", "/blacklist/" .. tostring(idStr), nil) end)
+            end
+        end
+
+        if removedAny then
+            SaveBlacklist()
+        end
     end
 
     local function accurateTeleport(charToMove, targetCFrame)
@@ -10358,14 +10435,6 @@ task.spawn(function()
     local mobileBarHolder = nil
     local mobileBarBox = nil
 
-    local function ensureBarGuiMounted()
-        local pg = LocalClient:FindFirstChild("PlayerGui")
-        if pg and not pg:FindFirstChild("IsaevaMobileBridge") then
-            return pg
-        end
-        return getPrimaryGuiContainer()
-    end
-
     local function setMobileBarVisible(state)
         if mobileBarHolder then
             mobileBarHolder.Visible = state
@@ -10479,10 +10548,18 @@ task.spawn(function()
             task.spawn(function()
                 local targetId, resolvedName = resolveUserId(targetNameQuery)
                 if targetId and not isUserAdmin(targetId) then
-                    Blacklist[tostring(targetId)] = { admin = "Admin", name = resolvedName }
-                    SaveBlacklist()
-
                     local inServerPlr = PlayersService:GetPlayerByUserId(targetId)
+                    local dispName = inServerPlr and inServerPlr.DisplayName or resolvedName
+                    Blacklist[tostring(targetId)] = {
+                        admin = "Admin",
+                        name = resolvedName,
+                        displayName = dispName,
+                    }
+                    SaveBlacklist()
+                    pcall(function()
+                        FirebaseCall("PUT", "/blacklist/" .. tostring(targetId), Blacklist[tostring(targetId)])
+                    end)
+
                     if inServerPlr then
                         inServerPlr:Kick("\nBlacklisted\nBy Admin /isaveil to appeal")
                     end
@@ -10491,21 +10568,21 @@ task.spawn(function()
             return
         end
 
-        if activeCmd == "unblacklist" or activeCmd == "whitelist" then
+        if activeCmd == "unblacklist" or activeCmd == "whitelist" or activeCmd == "clearblacklist" or activeCmd == "whitelistall" or activeCmd == "unblacklistall" then
             task.spawn(function()
-                local targetId = resolveUserId(targetNameQuery)
-                if targetId then
-                    Blacklist[tostring(targetId)] = nil
-                    SaveBlacklist()
-                else
-                    local lowerQ = string.lower(targetNameQuery)
-                    for idStr, info in pairs(Blacklist) do
-                        if type(info) == "table" and info.name and string.find(string.lower(info.name), lowerQ, 1, true) then
-                            Blacklist[idStr] = nil
-                        end
-                    end
-                    SaveBlacklist()
+                if activeCmd == "clearblacklist" or activeCmd == "whitelistall" or activeCmd == "unblacklistall" then
+                    ClearAllBlacklist()
+                    return
                 end
+                local fullQuery = targetNameQuery
+                if #commandArgs > 2 then
+                    local extra = {}
+                    for i = 2, #commandArgs do
+                        table.insert(extra, commandArgs[i])
+                    end
+                    fullQuery = table.concat(extra, " ")
+                end
+                removeFromBlacklistByQuery(fullQuery)
             end)
             return
         end
